@@ -21,13 +21,16 @@
       position: relative;
       width: 100%;
       height: 100%;
-      min-height: 250px;
       overflow: hidden;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
     }
     .p5-stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
       display: block;
       touch-action: none !important;
     }
@@ -294,7 +297,7 @@
       </div>
 
       <!-- Placed Synth Modules Grid -->
-      <div id="rackGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-3 relative z-10"></div>
+      <div id="rackGrid" class="grid grid-cols-1 lg:grid-cols-2 items-start gap-3 relative z-10"></div>
     </main>
 
   </div>
@@ -695,7 +698,7 @@
           </div>
         </div>
         ${subRow}
-        <div class="relative flex-1 h-[260px] sm:h-[300px] min-h-[260px] win95-sunken-dark m-1 overflow-hidden">
+        <div data-role="stage-wrap" class="relative h-[260px] sm:h-[300px] shrink-0 win95-sunken-dark m-1 overflow-hidden">
           <div data-role="stage" class="p5-stage"></div>
           ${overlayHtml}
         </div>
@@ -757,12 +760,18 @@
         const stageWrap = stage.parentElement;
         if (isFull) {
           card.classList.remove('fixed', 'inset-2', 'z-50');
-          if (stageWrap) stageWrap.classList.add('h-[260px]', 'sm:h-[300px]');
+          if (stageWrap) {
+            stageWrap.classList.remove('flex-1', 'min-h-0');
+            stageWrap.classList.add('h-[260px]', 'sm:h-[300px]', 'shrink-0');
+          }
         } else {
           card.classList.add('fixed', 'inset-2', 'z-50');
-          if (stageWrap) stageWrap.classList.remove('h-[260px]', 'sm:h-[300px]');
+          if (stageWrap) {
+            stageWrap.classList.remove('h-[260px]', 'sm:h-[300px]', 'shrink-0');
+            stageWrap.classList.add('flex-1', 'min-h-0');
+          }
         }
-        setTimeout(() => { if (instance.p5) instance.p5.windowResized(); }, 50);
+        setTimeout(() => syncStageSize(), 60);
       });
 
       closeBtn.addEventListener('click', () => removeModule(id));
@@ -779,31 +788,46 @@
         if (toggleBtn) toggleBtn.textContent = '▶ PLAY';
       }
 
-      // 監聽容器實際尺寸變化，修正第一個模組或切換版面時的破圖/0尺寸問題
+      // 監聽容器實際尺寸變化，加上 rAF 合併與 1px 容差避免無限拉長迴圈
+      let lastStageW = 0;
+      let lastStageH = 0;
+      let resizeRaf = 0;
       const syncStageSize = () => {
+        resizeRaf = 0;
         if (!instance.p5 || !stage.isConnected) return;
         const w = Math.floor(stage.clientWidth);
         const h = Math.floor(stage.clientHeight);
-        if (w > 10 && h > 10 && (instance.p5.width !== w || instance.p5.height !== h)) {
-          try {
-            if (typeof instance.p5.windowResized === 'function') {
-              instance.p5.windowResized();
-            } else {
-              instance.p5.resizeCanvas(w, h);
-            }
-          } catch (_) {}
+        if (w <= 10 || h <= 10) return;
+        if (Math.abs(w - lastStageW) <= 1 && Math.abs(h - lastStageH) <= 1) return;
+        if (Math.abs(instance.p5.width - w) <= 1 && Math.abs(instance.p5.height - h) <= 1) {
+          lastStageW = w;
+          lastStageH = h;
+          return;
         }
+        lastStageW = w;
+        lastStageH = h;
+        try {
+          if (typeof instance.p5.windowResized === 'function') {
+            instance.p5.windowResized();
+          } else {
+            instance.p5.resizeCanvas(w, h);
+          }
+        } catch (_) {}
+      };
+      const scheduleStageSync = () => {
+        if (resizeRaf) return;
+        resizeRaf = requestAnimationFrame(syncStageSize);
       };
 
       let ro = null;
       if (typeof ResizeObserver !== 'undefined') {
-        ro = new ResizeObserver(() => syncStageSize());
+        ro = new ResizeObserver(() => scheduleStageSync());
         ro.observe(stage);
       }
 
       // 下一幀與稍後再校正一次，確保 WEBGL / 2D 畫布與排版完全同步
-      requestAnimationFrame(syncStageSize);
-      setTimeout(syncStageSize, 80);
+      scheduleStageSync();
+      setTimeout(scheduleStageSync, 80);
 
       placedModules.set(id, { id, type, el: card, ctrl: instance.ctrl, p5: instance.p5, ro });
       updateRackCount();
