@@ -21,6 +21,7 @@
       position: relative;
       width: 100%;
       height: 100%;
+      min-height: 250px;
       overflow: hidden;
       touch-action: none;
       user-select: none;
@@ -694,7 +695,7 @@
           </div>
         </div>
         ${subRow}
-        <div class="relative flex-1 min-h-[250px] sm:min-h-[290px] win95-sunken-dark m-1">
+        <div class="relative flex-1 h-[260px] sm:h-[300px] min-h-[260px] win95-sunken-dark m-1 overflow-hidden">
           <div data-role="stage" class="p5-stage"></div>
           ${overlayHtml}
         </div>
@@ -705,7 +706,13 @@
         </div>
       `;
 
+      // 先隱藏空機櫃提示，再加入卡片，避免第一個模組尺寸量測錯亂
+      const emptyHint = document.getElementById('rackEmptyHint');
+      if (emptyHint) emptyHint.style.display = 'none';
+
       rackGridEl.appendChild(card);
+      // 強制瀏覽器先完成排版 (reflow)，確保第一個模組的 clientWidth/clientHeight 正確
+      void card.offsetHeight;
 
       const stage = card.querySelector('[data-role="stage"]');
       const overlay = card.querySelector('[data-role="overlay"]');
@@ -747,9 +754,15 @@
 
       focusBtn.addEventListener('click', () => {
         const isFull = card.classList.contains('fixed');
-        if (isFull) card.classList.remove('fixed', 'inset-2', 'z-50');
-        else card.classList.add('fixed', 'inset-2', 'z-50');
-        setTimeout(() => { if (instance.p5) instance.p5.windowResized(); }, 40);
+        const stageWrap = stage.parentElement;
+        if (isFull) {
+          card.classList.remove('fixed', 'inset-2', 'z-50');
+          if (stageWrap) stageWrap.classList.add('h-[260px]', 'sm:h-[300px]');
+        } else {
+          card.classList.add('fixed', 'inset-2', 'z-50');
+          if (stageWrap) stageWrap.classList.remove('h-[260px]', 'sm:h-[300px]');
+        }
+        setTimeout(() => { if (instance.p5) instance.p5.windowResized(); }, 50);
       });
 
       closeBtn.addEventListener('click', () => removeModule(id));
@@ -766,7 +779,33 @@
         if (toggleBtn) toggleBtn.textContent = '▶ PLAY';
       }
 
-      placedModules.set(id, { id, type, el: card, ctrl: instance.ctrl, p5: instance.p5 });
+      // 監聽容器實際尺寸變化，修正第一個模組或切換版面時的破圖/0尺寸問題
+      const syncStageSize = () => {
+        if (!instance.p5 || !stage.isConnected) return;
+        const w = Math.floor(stage.clientWidth);
+        const h = Math.floor(stage.clientHeight);
+        if (w > 10 && h > 10 && (instance.p5.width !== w || instance.p5.height !== h)) {
+          try {
+            if (typeof instance.p5.windowResized === 'function') {
+              instance.p5.windowResized();
+            } else {
+              instance.p5.resizeCanvas(w, h);
+            }
+          } catch (_) {}
+        }
+      };
+
+      let ro = null;
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(() => syncStageSize());
+        ro.observe(stage);
+      }
+
+      // 下一幀與稍後再校正一次，確保 WEBGL / 2D 畫布與排版完全同步
+      requestAnimationFrame(syncStageSize);
+      setTimeout(syncStageSize, 80);
+
+      placedModules.set(id, { id, type, el: card, ctrl: instance.ctrl, p5: instance.p5, ro });
       updateRackCount();
 
       // If audio already unlocked, immediately initialize audio for this new instance
@@ -778,6 +817,9 @@
     function removeModule(id) {
       const mod = placedModules.get(id);
       if (!mod) return;
+      if (mod.ro) {
+        try { mod.ro.disconnect(); } catch (_) {}
+      }
       if (typeof mod.ctrl.destroy === 'function') mod.ctrl.destroy();
       if (mod.p5 && typeof mod.p5.remove === 'function') {
         try { mod.p5.remove(); } catch (_) {}
@@ -881,7 +923,7 @@
       const pInst = new p5((p) => {
         let cnv;
         p.setup = () => {
-          cnv = p.createCanvas(stage.clientWidth, stage.clientHeight, p.WEBGL);
+          cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)), p.WEBGL);
           p.pixelDensity(1);
           ctrl.randomizeBeat();
 
@@ -942,7 +984,7 @@
             p.noFill(); p.stroke(200, 0, 0, 150); p.sphere(15, 6, 6); p.pop();
           }
         };
-        p.windowResized = () => p.resizeCanvas(stage.clientWidth, stage.clientHeight);
+        p.windowResized = () => p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
       }, stage);
 
       return { ctrl, p5: pInst };
@@ -1036,7 +1078,7 @@
       const pInst = new p5((p) => {
         let pointerPos = { x: 0.5, y: 0.5 };
         p.setup = () => {
-          const cnv = p.createCanvas(stage.clientWidth, stage.clientHeight);
+          const cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
           p.background(0);
           const el = cnv.elt;
           const upd = (e) => {
@@ -1094,7 +1136,7 @@
             else p.rect(i * w + 2, p.height - h + 4, w - 4, 2);
           }
         };
-        p.windowResized = () => p.resizeCanvas(stage.clientWidth, stage.clientHeight);
+        p.windowResized = () => p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
       }, stage);
 
       return { ctrl, p5: pInst };
@@ -1279,7 +1321,7 @@
         }
 
         p.setup = () => {
-          const cnv = p.createCanvas(stage.clientWidth, stage.clientHeight, p.WEBGL);
+          const cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)), p.WEBGL);
           p.pixelDensity(1);
           for (let i = 0; i < 650; i++) stars.push(p.createVector(p.random(-4000, 4000), p.random(-4000, 4000), p.random(-4000, 4000)));
           planets.push(new Planet('水星', 3, 150, 0.5), new Planet('金星', 6, 220, 4), new Planet('地球', 7, 300, 5), new Planet('火星', 4, 400, 0.5), new Planet('木星', 20, 800, 1500), new Planet('土星', 16, 1200, 450), new Planet('天王星', 10, 1600, 60), new Planet('海王星', 10, 2000, 70), new Planet('冥王星', 2, 2400, 0.1));
@@ -1314,7 +1356,7 @@
             c.applyForce(acc); c.update(); c.show();
           }
         };
-        p.windowResized = () => p.resizeCanvas(stage.clientWidth, stage.clientHeight);
+        p.windowResized = () => p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
       }, stage);
 
       return { ctrl, p5: pInst };
@@ -1439,7 +1481,7 @@
           mb.cellH = (mb.h - mb.gap * (ctrl.ROWS - 1)) / ctrl.ROWS;
         }
         p.setup = () => {
-          const cnv = p.createCanvas(stage.clientWidth, stage.clientHeight);
+          const cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
           p.textFont('Courier New'); calcMB();
           ctrl.glitchTextPos = { x: p.width / 2, y: p.height * 0.54, rot: 0, scale: 1 };
           ctrl.sliceInputText(); ctrl.generateChopPattern();
@@ -1510,7 +1552,7 @@
           }
           p.pop();
         };
-        p.windowResized = () => { p.resizeCanvas(stage.clientWidth, stage.clientHeight); calcMB(); };
+        p.windowResized = () => { p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260))); calcMB(); };
       }, stage);
 
       return { ctrl, p5: pInst };
@@ -1757,7 +1799,7 @@
         }
 
         p.setup = () => {
-          const cnv = p.createCanvas(stage.clientWidth, stage.clientHeight);
+          const cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
           p.colorMode(p.HSB, 360, 100, 100, 100);
           generateLSystem();
           for (let i = 0; i < 45; i++) {
@@ -1812,7 +1854,7 @@
           p.pop();
         };
 
-        p.windowResized = () => p.resizeCanvas(stage.clientWidth, stage.clientHeight);
+        p.windowResized = () => p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
       }, stage);
 
       return { ctrl, p5: pInst };
@@ -2223,7 +2265,7 @@
         }
 
         p.setup = () => {
-          const cnv = p.createCanvas(stage.clientWidth, stage.clientHeight);
+          const cnv = p.createCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
           shark = new Sawshark(VW * 0.45, VH * 0.56);
           ctrl.sharkRef = shark;
           for (let i = 0; i < 36; i++) bgBubbles.push({ x: p.random(VW), y: p.random(VH), r: p.random(2, 6), sp: p.random(0.5, 2) });
@@ -2245,7 +2287,7 @@
 
         p.draw = () => {
           p.push();
-          const sx = p.width / VW, sy = p.height / VH;
+          const sx = Math.max(0.1, p.width / VW), sy = Math.max(0.1, p.height / VH);
           p.scale(sx, sy);
 
           // Ocean bg
@@ -2291,7 +2333,7 @@
           p.pop();
         };
 
-        p.windowResized = () => p.resizeCanvas(stage.clientWidth, stage.clientHeight);
+        p.windowResized = () => p.resizeCanvas(Math.max(120, Math.floor(stage.clientWidth || 320)), Math.max(120, Math.floor(stage.clientHeight || 260)));
       }, stage);
 
       return { ctrl, p5: pInst };
